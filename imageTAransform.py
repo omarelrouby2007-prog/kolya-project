@@ -1,20 +1,32 @@
 
+import os
 import numpy as np  # matrixالمكتبة الخاصه بال 
 import matplotlib.pyplot as plt #ده علشان يرسم الشكل
 from PIL import Image  #هنا علشان احط  الصورة
-IMAGE_PATH = "test_image.png" 
-ANGLE = 0
-SX = 1
-SY = 1                    #ده اسم الصورة قلي انا منزلها
 
-FLIP = np.array([[1,  0],
-                 [ 0, -1]])  #   x,yركزوا معايا هنا اللعب كله لية علشان لو خلتها زي ما هي كده هي نحيه الموجابة من 
-              #يعني حرف ال فيfirst quad 
-              # طب ليه 2*2 علشان ده 2ديه 
-              # مينفعش يكون العمود في 2 زيرو علشان كده   Determinat=0 no inverse       
+IMAGE_PATH = "test_image.png"  #ده اسم الصورة قلي انا منزلها
+
+# ===== غير القيم دي وجرب =====
+ANGLE = 60           # rotation: الزاوية بالدرجات (عكس عقارب الساعة)
+SX, SY = 1.5, 1.5     # scaling: تكبير في x وتصغير في y
+KX, KY = 0.5, 0.5       # shearing: ميل في اتجاه x و y
+REFLECT_LINE = "y=-x"  # reflection: "x" أو "y" أو "y=x" أو "y=-x"
+FLIP_H, FLIP_V = False, False   # flipping: أفقي (يمين/شمال) ، رأسي (فوق/تحت)
 
 F = np.array([[0, 1, 1, 2.5, 2.5, 1, 1, 3, 3, 0], # هنا 10*2 هتكون موجودة في الصور قلي بعتها
               [0, 0, 2, 2,   3,   3, 4, 4, 5, 5]])
+
+
+def make_test_image(path):
+    # بترسم صورة اختبار: خلفية رمادي وحرف F أسود ومربع أحمر في الركن
+    A = np.full((100, 160, 3), 90, dtype=np.uint8)
+    A[20:80, 40:55] = 0       # العمود بتاع الحرف
+    A[20:32, 40:110] = 0      # الشرطة اللي فوق
+    A[45:57, 40:90] = 0       # الشرطة اللي في النص
+    A[:10, :10] = (255, 0, 0) # المربع الأحمر علشان نعرف الركن راح فين
+    Image.fromarray(A).save(path)
+
+
 def load_image(path):#الدالة دي بتاخد الpath الصورة
     A = np.array(Image.open(path).convert("RGB"))#بيفتح ملف الصورةوبيحولها لمصفوفةوصورةبالالوان من غيره الصورة هتكون ابيض واسود
     print("Image shape (h, w, channels):", A.shape)#بيطبع ارتفاع وعرض الصورة
@@ -22,11 +34,11 @@ def load_image(path):#الدالة دي بتاخد الpath الصورة
     return A
 
 
+# ===== مصفوفات التحويل (كلها 2*2 علشان احنا شغالين 2D) =====
 def rotation_matrix(theta_deg):
     t = np.radians(theta_deg)   # numpy بتشتغل بالراديان مش بالدرجات
     return np.array([[np.cos(t), -np.sin(t)],
                      [np.sin(t),  np.cos(t)]])
-
 
 
 def scaling_matrix(sx, sy):
@@ -34,28 +46,50 @@ def scaling_matrix(sx, sy):
                      [0, sy]])
 
 
+def shearing_matrix(kx, ky):
+    # x_new = x + kx*y   و   y_new = ky*x + y
+    return np.array([[1,  kx],
+                     [ky, 1]])
 
-def change_colors(A, color=(0, 255, 0)):
+
+def reflection_matrix(line):
+    # انعكاس حوالين خط بيعدي بنقطة الأصل
+    matrices = {
+        "x":    [[1, 0],  [0, -1]],   # y بتتعكس
+        "y":    [[-1, 0], [0, 1]],    # x بتتعكس
+        "y=x":  [[0, 1],  [1, 0]],    # x و y بيبدلوا مكان بعض
+        "y=-x": [[0, -1], [-1, 0]],   # بيبدلوا مع تغيير الإشارة
+    }
+    return np.array(matrices[line])
+
+
+def flipping_matrix(horizontal, vertical):
+    # -1 معناها اقلب المحور ده ، 1 معناها سيبه زي ما هو
+    fx = -1 if horizontal else 1
+    fy = -1 if vertical else 1
+    return np.array([[fx, 0],
+                     [0, fy]])
+
+
+def change_colors(A, color=(0, 0, 0)):
     B = A.copy()
-    inner = B[15:-15, 15:-15]
-    mask = (inner < 30).all(axis=2)
+    inner = B[15:-15, 15:-15]  # بنسيب إطار 15 بكسل من كل ناحية
+    mask = (inner < 30).all(axis=2)  # البكسلات الغامقة بس
     inner[mask] = color
     return B
 
 
-
-
-def plot_F(M):#بتاخد المصفوفة Mدي بتاعت ال2ديه وبتضربها في الحرق
+def plot_F(ax, M, name):#بتاخد المصفوفة Mدي بتاعت ال2ديه وبتضربها في الحرق
     G = M @ F #هنا صربنا الاتنين مع بعد
-    plt.figure() #احنا عرفنا ماتلاب فوق علشان و خلينا اسموابplt وبيعمل حاجة زي رسم بيانيه
-    plt.fill(F[0], F[1], alpha=0.5, label="original")#الصفر ده الصف بتاع الحرف والواحد ده العمود قبل الضرب في2ديه
-    plt.fill(G[0], G[1], alpha=0.5, label="after")#بعد ضرب
-    plt.axhline(0, color="black") #horizontal line at y=0 and it`color is balck
-    plt.axvline(0, color="black")# vertical line ay x=0 and it`s color is black
-    plt.axis("equal")#بيخلّي مقياس x ومقياس y متساويين، يعني 1 على المحور الأفقي بنفس طول 1 على الرأسي. من غيره
-    plt.grid(True)#بيرسم شبكة مربعات في الخلفية
-    plt.legend()
-    plt.title("F shape")# بيكتب فوق الرسمها عنوانها
+    ax.fill(F[0], F[1], alpha=0.5, label="original")#الصفر ده الصف بتاع الحرف والواحد ده العمود قبل الضرب في2ديه
+    ax.fill(G[0], G[1], alpha=0.5, label="after")#بعد ضرب
+    ax.axhline(0, color="black") #horizontal line at y=0 and it`color is balck
+    ax.axvline(0, color="black")# vertical line ay x=0 and it`s color is black
+    ax.axis("equal")#بيخلّي مقياس x ومقياس y متساويين، يعني 1 على المحور الأفقي بنفس طول 1 على الرأسي. من غيره
+    ax.grid(True)#بيرسم شبكة مربعات في الخلفية
+    ax.legend()
+    ax.set_title("F shape - " + name)# بيكتب فوق الرسمها عنوانها
+
 
 def transform_image(A, M):#لفانكشن بتاخد صورتك A والمصفوفة M
     h, w = A.shape[:2] #ده بيخلني اخد قمتين من الصورة الطول و العرض
@@ -66,8 +100,9 @@ def transform_image(A, M):#لفانكشن بتاخد صورتك A والمصفو
     new = M @ corners #بنطبّق M على الأركان الأربعة بس، مش على ملايين البكسلات.
     xmin, xmax = new[0].min(), new[0].max() #بيجيبوا أصغر وأكبر قيمة، فنعرف الصورة الجديدة بتمتد من فين لفين
     ymin, ymax = new[1].min(), new[1].max()
-    W = int(np.ceil(xmax - xmin)) + 1#هما عرض وارتفاع الصورة الجديدة
-    H = int(np.ceil(ymax - ymin)) + 1
+    # round علشان خطأ الكسور الصغير جدا (زي cos 90) ميزودش بكسل أسود
+    W = int(np.floor(round(xmax - xmin, 6))) + 1#هما عرض وارتفاع الصورة الجديدة
+    H = int(np.floor(round(ymax - ymin, 6))) + 1
     cols, rows = np.meshgrid(np.arange(W), np.arange(H)) 
 
  #np.arange(W) بيعمل الأرقام 0، 1، 2، ... لحد W-1.
@@ -91,25 +126,46 @@ def transform_image(A, M):#لفانكشن بتاخد صورتك A والمصفو
     return out
 
 
-def plot_image(A, M):#الصورة القديمة
+def plot_image(ax_before, ax_after, A, M, name):#الصورة القديمة
     B = transform_image(A, M)#الصورة يعد التعديل
-    fig, axes = plt.subplots(1, 2, figsize=(10, 5)) #بيعمل نافذة فيها صف واحد وعمودين، يعني مكانين جنب بعض.
-    axes[0].imshow(A)
-    axes[0].set_title("Original")
-    axes[1].imshow(B)
-    axes[1].set_title("After")
-    for ax in axes:
-        ax.axis("off")
-    plt.tight_layout()
+    ax_before.imshow(A)
+    ax_before.set_title("Original")
+    ax_after.imshow(B)
+    ax_after.set_title("After " + name)
+    # سايبين المحاور ظاهرة علشان الفرق في المقاس يبان (مهم في scaling)
+
 
 if __name__ == "__main__":
-        R = rotation_matrix(ANGLE)
-        S = scaling_matrix(SX, SY)
-        M = R @ FLIP
-        print("M =\n", M)
-        A = load_image(IMAGE_PATH)
-        A = change_colors(A, (0, 0, 0))
-        plot_F(M)
-        plot_image(A, M)
-        plt.show()
+    transformations = {
+        "Rotation":   rotation_matrix(ANGLE),
+        "Scaling":    scaling_matrix(SX, SY),
+        "Shearing":   shearing_matrix(KX, KY),
+        "Reflection": reflection_matrix(REFLECT_LINE),
+        "Flipping":   flipping_matrix(FLIP_H, FLIP_V),
+    }
 
+    if not os.path.exists(IMAGE_PATH):  # لو مفيش صورة، ارسم صورة الاختبار
+        make_test_image(IMAGE_PATH)
+    A = load_image(IMAGE_PATH)
+    A = change_colors(A, (0, 255, 0))
+
+    # صف لكل تحويل ، و3 أعمدة: حرف F ، الصورة الأصلية ، الصورة بعد التحويل
+    fig, axes = plt.subplots(len(transformations), 3, figsize=(12, 18),
+                             layout="constrained")
+
+    for row, (name, M) in zip(axes, transformations.items()):
+        det = np.linalg.det(M)
+        print("\n" + name)
+        print("M =\n", M)
+        print("det =", round(det, 3))
+        plot_F(row[0], M, name)
+        if np.isclose(det, 0):
+            print("det = 0 -> no inverse, image skipped")
+            row[1].axis("off")
+            row[2].axis("off")
+            continue
+        plot_image(row[1], row[2], A, M, name)
+
+    fig.savefig("results.png", dpi=100)  # بيحفظ كل النتايج في صورة واحدة
+    fig.set_size_inches(12, 8.5)         # مقاس أصغر علشان النافذة تدخل في الشاشة
+    plt.show()
